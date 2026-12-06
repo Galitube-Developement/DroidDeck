@@ -36,6 +36,10 @@ pub struct InstanceConfig {
     /// Launch option: start without sound (`-no-audio`).
     #[serde(default)]
     pub no_audio: bool,
+    /// Launch option: no emulator window (`-no-window`); the phone is used
+    /// from the Screens page instead.
+    #[serde(default)]
+    pub headless: bool,
 }
 
 /// What the settings dialog sends. Hardware changes need the phone stopped.
@@ -52,6 +56,8 @@ pub struct InstanceUpdate {
     /// Launch options; they apply on the next start, so they can change while running.
     #[serde(default)]
     pub no_audio: bool,
+    #[serde(default)]
+    pub headless: bool,
     #[serde(default)]
     pub cold_boot_next: bool,
 }
@@ -88,6 +94,7 @@ impl InstanceUpdate {
             height: self.height,
             dpi: self.dpi,
             no_audio: self.no_audio,
+            headless: self.headless,
             cold_boot_next: self.cold_boot_next,
             ..cfg.clone()
         }
@@ -251,6 +258,7 @@ mod tests {
             created,
             cold_boot_next: false,
             no_audio: false,
+            headless: false,
         }
     }
 
@@ -323,10 +331,11 @@ mod tests {
             height: c.height,
             dpi: c.dpi,
             no_audio: true,
+            headless: true,
             cold_boot_next: true,
         };
         assert!(u.only_renames(&c), "launch options don't count as hardware");
-        assert!(u.apply(&c).no_audio && u.apply(&c).cold_boot_next);
+        assert!(u.apply(&c).no_audio && u.apply(&c).headless && u.apply(&c).cold_boot_next);
         assert_eq!(u.apply(&c).name, "New name");
         let u2 = InstanceUpdate { ram_mb: 8192, ..u };
         assert!(!u2.only_renames(&c));

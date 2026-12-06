@@ -30,6 +30,15 @@ export struct PhoneItem {
     restart-needed: bool,
 }
 
+export struct ScreenItem {
+    id: string,
+    name: string,
+    frame: image,
+    status: string, // shown while connecting or after an error
+    live: bool,
+    aspect: float,  // frame width / height, 0 until the first frame
+}
+
 export struct TargetItem {
     id: string,
     name: string,
@@ -480,6 +489,123 @@ component PhoneCard inherits Card {
     }
 }
 
+// ---------- Live screen tile ----------
+
+component NavButton inherits IconButton {
+    width: 36px;
+    height: 36px;
+}
+
+component ScreenTile inherits Card {
+    in property <ScreenItem> item;
+    in property <bool> spotlit;
+    // kind: 0 down, 1 up, 2 move. Coordinates are in the screen area.
+    callback touch(int, float, float, float, float);
+    callback scroll(float, float, float, float, float, float);
+    callback key(string, bool);
+    callback nav(string);
+
+    VerticalLayout {
+        padding: 12px;
+        padding-top: 8px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 4px;
+            padding-left: 8px;
+            Text {
+                text: item.name;
+                font-size: 15px;
+                font-weight: 600;
+                overflow: elide;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            NavButton {
+                icon: "M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM9 2 7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z";
+                tip: "Screenshot";
+                clicked => { root.nav("screenshot"); }
+            }
+            NavButton {
+                icon: spotlit ? "M22 3.41 16.71 8.7 20 12h-8V4l3.29 3.29L20.59 2 22 3.41zM3.41 22l5.29-5.29L12 20v-8H4l3.29 3.29L2 20.59 3.41 22z"
+                    : "M21 11V3h-8l3.29 3.29-10 10L3 13v8h8l-3.29-3.29 10-10z";
+                tip: spotlit ? "Back to all screens" : "Show only this screen";
+                clicked => { root.nav("spotlight"); }
+            }
+        }
+        screen := Rectangle {
+            vertical-stretch: 1;
+            border-radius: 8px;
+            background: #000;
+            clip: true;
+            Image {
+                source: item.frame;
+                image-fit: contain;
+                width: parent.width;
+                height: parent.height;
+            }
+            if !item.live: VerticalLayout {
+                alignment: center;
+                padding: 16px;
+                Text {
+                    text: item.status;
+                    color: #E0E4DE;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+            focus := FocusScope {
+                key-pressed(e) => {
+                    root.key(e.text, e.modifiers.control);
+                    accept
+                }
+                ta := TouchArea {
+                    mouse-cursor: item.live ? pointer : default;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) {
+                            focus.focus();
+                            if (e.button == PointerEventButton.left) {
+                                root.touch(0, self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px);
+                            } else if (e.button == PointerEventButton.right) {
+                                root.nav("back");
+                            } else if (e.button == PointerEventButton.middle) {
+                                root.nav("home");
+                            }
+                        } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                            root.touch(1, self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px);
+                        }
+                    }
+                    moved => {
+                        if (self.pressed) {
+                            root.touch(2, self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px);
+                        }
+                    }
+                    scroll-event(e) => {
+                        root.scroll(self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px, e.delta-x / 1px, e.delta-y / 1px);
+                        accept
+                    }
+                }
+            }
+            if focus.has-focus: Rectangle {
+                border-radius: 8px;
+                border-width: 2px;
+                border-color: Theme.primary;
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 2px;
+            NavButton { icon: "M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"; tip: "Back"; clicked => { root.nav("back"); } }
+            NavButton { icon: "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z"; tip: "Home"; clicked => { root.nav("home"); } }
+            NavButton { icon: "M18 4H6c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 14H6V6h12v12z"; tip: "Recent apps"; clicked => { root.nav("recents"); } }
+            Rectangle { width: 12px; }
+            NavButton { icon: "M16.48 2.52c3.27 1.55 5.61 4.72 5.97 8.48h1.5C23.44 4.84 18.29 0 12 0l-.66.03 3.81 3.81 1.33-1.32zm-6.25-.77c-.59-.59-1.54-.59-2.12 0L1.75 8.11c-.59.59-.59 1.54 0 2.12l12.02 12.02c.59.59 1.54.59 2.12 0l6.36-6.36c.59-.59.59-1.54 0-2.12L10.23 1.75zm4.6 19.44L2.81 9.17l6.36-6.36 12.02 12.02-6.36 6.36zm-7.31.29C4.25 19.94 1.91 16.76 1.55 13H.05C.56 19.16 5.71 24 12 24l.66-.03-3.81-3.81-1.33 1.32z"; tip: "Rotate"; clicked => { root.nav("rotate"); } }
+            NavButton { icon: "M18.5 12c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM5 9v6h4l5 5V4L9 9H5z"; tip: "Volume down"; clicked => { root.nav("volume-down"); } }
+            NavButton { icon: "M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"; tip: "Volume up"; clicked => { root.nav("volume-up"); } }
+            NavButton { icon: "M13 3h-2v10h2V3zm4.83 2.17-1.42 1.42A6.92 6.92 0 0 1 19 12c0 3.87-3.13 7-7 7A6.995 6.995 0 0 1 7.58 6.58L6.17 5.17A8.932 8.932 0 0 0 3 12a9 9 0 0 0 18 0c0-2.74-1.23-5.18-3.17-6.83z"; tip: "Power"; clicked => { root.nav("power"); } }
+        }
+    }
+}
+
 // ---------- Window ----------
 
 export component AppWindow inherits Window {
@@ -512,6 +638,10 @@ export component AppWindow inherits Window {
     in property <string> phones-summary: "Loading…";
     in property <bool> tools-ready: true;
 
+    // Screens
+    in property <[ScreenItem]> screens;
+    in-out property <string> screens-focus;
+
     // Shared lists for the dialogs
     in property <[string]> image-labels;
     in property <[string]> screen-labels;
@@ -533,6 +663,7 @@ export component AppWindow inherits Window {
     in property <bool> f-running;
     in property <string> f-root-note;
     in-out property <bool> f-no-audio;
+    in-out property <bool> f-headless;
     in-out property <bool> f-cold-boot;
 
     in property <string> confirm-title;
@@ -572,6 +703,11 @@ export component AppWindow inherits Window {
     callback image-changed();
     callback close-dialog();
 
+    callback screen-touch(string, int, float, float, float, float);
+    callback screen-scroll(string, float, float, float, float, float, float);
+    callback screen-key(string, string, bool);
+    callback screen-nav(string, string);
+
     HorizontalLayout {
         // Navigation rail
         Rectangle {
@@ -594,6 +730,7 @@ export component AppWindow inherits Window {
                 }
                 for item in [
                     { id: "phones", label: "Phones", icon: "M3 3v8h8V3H3zm6 6H5V5h4v4zm-6 4v8h8v-8H3zm6 6H5v-4h4v4zm4-16v8h8V3h-8zm6 6h-4V5h4v4zm-6 4v8h8v-8h-8zm6 6h-4v-4h4v4z" },
+                    { id: "screens", label: "Screens", icon: "M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h5v2h8v-2h5c1.1 0 1.99-.9 1.99-2L23 5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z" },
                     { id: "setup", label: "Setup", icon: "M22.7 19l-9.1-9.1c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z" },
                 ]: VerticalLayout {
                     spacing: 4px;
@@ -690,6 +827,58 @@ export component AppWindow inherits Window {
                     Text { text: "No phones yet"; font-size: 22px; color: Theme.on-surface; horizontal-alignment: center; }
                     Text { text: "Create one to start. You can run several at the same time."; color: Theme.on-surface-variant; horizontal-alignment: center; }
                     Text { text: "Tip: drop an APK file on the window to install it on running phones."; color: Theme.on-surface-variant; font-size: 12px; horizontal-alignment: center; }
+                }
+            }
+
+            // ----- Screens -----
+            if root.page == "screens": Rectangle {
+                property <length> content-w: self.width - 48px;
+                property <int> n: root.screens-focus != "" ? 1 : root.screens.length;
+                property <length> tile-h: Math.max(360px, self.height - 100px);
+                // Tile chrome: 12px padding each side, header and nav bar ~104px tall.
+                property <float> aspect: root.screens.length > 0 && root.screens[0].aspect > 0 ? root.screens[0].aspect : 0.5625;
+                property <length> natural-w: (tile-h - 104px) * aspect + 24px;
+                property <int> cols: Math.max(1, Math.min(n, Math.floor((content-w + 16px) / (Math.min(natural-w, content-w) + 16px))));
+                property <length> col-w: Math.min(natural-w, (content-w - (cols - 1) * 16px) / cols);
+                Text {
+                    x: 24px;
+                    y: 24px;
+                    text: "Screens";
+                    font-size: 28px;
+                    color: Theme.on-surface;
+                }
+                ScrollView {
+                    y: 80px;
+                    height: parent.height - 80px;
+                    content-width: self.visible-width;
+                    content-height: Math.ceil(n / cols) * (tile-h + 16px) - 16px;
+                    for s[i] in root.screens: ScreenTile {
+                        property <int> slot: root.screens-focus == "" ? i : 0;
+                        visible: root.screens-focus == "" || root.screens-focus == s.id;
+                        x: 24px + Math.mod(slot, cols) * (col-w + 16px);
+                        y: Math.floor(slot / cols) * (tile-h + 16px);
+                        width: col-w;
+                        height: tile-h;
+                        item: s;
+                        spotlit: root.screens-focus == s.id;
+                        touch(kind, x, y, w, h) => { root.screen-touch(s.id, kind, x, y, w, h); }
+                        scroll(x, y, w, h, dx, dy) => { root.screen-scroll(s.id, x, y, w, h, dx, dy); }
+                        key(text, ctrl) => { root.screen-key(s.id, text, ctrl); }
+                        nav(what) => {
+                            if (what == "spotlight") {
+                                root.screens-focus = root.screens-focus == s.id ? "" : s.id;
+                            } else {
+                                root.screen-nav(s.id, what);
+                            }
+                        }
+                    }
+                }
+                if root.screens.length == 0: VerticalLayout {
+                    y: 180px;
+                    height: 80px;
+                    spacing: 8px;
+                    Text { text: "No phones running"; font-size: 22px; color: Theme.on-surface; horizontal-alignment: center; }
+                    Text { text: "Start a phone and its screen shows up here. Click to tap, drag to swipe, type to enter text."; color: Theme.on-surface-variant; horizontal-alignment: center; }
                 }
             }
 
@@ -849,6 +1038,12 @@ export component AppWindow inherits Window {
                 toggled(on) => { root.root-toggled(on); }
             }
             Section { text: "Launch options"; }
+            M3Switch {
+                text: "Hide the emulator window";
+                note: "Use the phone from the Screens tab instead. Applies on the next start.";
+                checked <=> root.f-headless;
+                enabled: !root.dialog-busy;
+            }
             M3Switch {
                 text: "Start without sound";
                 checked <=> root.f-no-audio;

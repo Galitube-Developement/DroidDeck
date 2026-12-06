@@ -12,3 +12,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util"] }
+
+# Video conversion runs per pixel; keep the core fast even in debug builds.
+[profile.dev.package.droiddeck-core]
+opt-level = 3

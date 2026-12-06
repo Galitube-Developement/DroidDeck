@@ -3,6 +3,10 @@
 
 slint::include_modules!();
 
+mod decoder;
+mod screen;
+mod screens;
+
 use droiddeck_core::engine::google::{self, ImageOption, ImageRef, SCREEN_PRESETS};
 use droiddeck_core::instances::{InstanceConfig, InstanceUpdate, NewInstance};
 use droiddeck_core::manager::{InstanceView, State};
@@ -65,6 +69,7 @@ struct Ctx {
     polling: AtomicBool,
     setup_loaded: AtomicBool,
     snack_gen: AtomicU64,
+    screens: screens::Screens,
 }
 
 fn fmt_size(bytes: u64) -> String {
@@ -400,6 +405,7 @@ impl Ctx {
             *c.phones.lock().unwrap() = list;
             c.polling.store(false, Ordering::SeqCst);
             c.push_phones();
+            c.sync_screens();
         });
     }
 
@@ -622,8 +628,8 @@ impl Ctx {
             Err(e) => return self.snack(e),
         };
         let want_root = w.get_f_root();
-        let (no_audio, cold_boot_next) = (w.get_f_no_audio(), w.get_f_cold_boot());
-        let upd = InstanceUpdate { name, image, cores, ram_mb, width, height, dpi, no_audio, cold_boot_next };
+        let (no_audio, cold_boot_next, headless) = (w.get_f_no_audio(), w.get_f_cold_boot(), w.get_f_headless());
+        let upd = InstanceUpdate { name, image, cores, ram_mb, width, height, dpi, no_audio, headless, cold_boot_next };
         let changed = upd.apply(&old) != old;
         w.set_dialog("".into());
         let id = old.id.clone();
@@ -759,6 +765,11 @@ fn sync_phones(w: &AppWindow, items: Vec<PhoneItem>) {
 
 fn main() -> Result<(), slint::PlatformError> {
     let paths = Paths::from_env().expect("LOCALAPPDATA is not set");
+    #[cfg(debug_assertions)]
+    if let Some(serial) = std::env::var_os("DROIDDECK_STREAM_TEST") {
+        stream_test(&paths, serial.to_string_lossy().into_owned());
+        return Ok(());
+    }
     let ui = AppWindow::new()?;
     let ctx = Arc::new(Ctx {
         manager: Arc::new(Manager::new(paths.clone())),
@@ -778,6 +789,7 @@ fn main() -> Result<(), slint::PlatformError> {
         polling: AtomicBool::new(false),
         setup_loaded: AtomicBool::new(false),
         snack_gen: AtomicU64::new(0),
+        screens: Default::default(),
     });
 
     // Navigation
@@ -793,6 +805,10 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             if page == "phones" {
                 c.refresh();
+            }
+            let on_screens = page == "screens";
+            if on_screens != c.screens.active.load(Ordering::SeqCst) {
+                c.screens_page(on_screens);
             }
         });
     }
@@ -942,6 +958,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 w.set_f_name(v.config.name.clone().into());
                 w.set_f_root(v.config.root);
                 w.set_f_no_audio(v.config.no_audio);
+                w.set_f_headless(v.config.headless);
                 w.set_f_cold_boot(v.config.cold_boot_next);
                 w.set_f_running(v.state != State::Stopped);
                 w.set_f_root_note(note.into());
@@ -1028,6 +1045,18 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // Screens page input.
+    {
+        let c = ctx.clone();
+        ui.on_screen_touch(move |id, kind, x, y, w, h| c.screen_touch(&id, kind, x, y, w, h));
+        let c = ctx.clone();
+        ui.on_screen_scroll(move |id, x, y, w, h, dx, dy| c.screen_scroll(&id, x, y, w, h, dx, dy));
+        let c = ctx.clone();
+        ui.on_screen_key(move |id, text, ctrl| c.screen_key(&id, &text, ctrl));
+        let c = ctx.clone();
+        ui.on_screen_nav(move |id, what| c.screen_nav(&id, &what));
+    }
+
     // Files dropped on the window (APKs).
     {
         use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
@@ -1080,6 +1109,47 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.run()
 }
 
+/// Debug builds only: with `DROIDDECK_STREAM_TEST=<serial>`, stream that phone
+/// for a few seconds, print frame stats and save one frame to the temp folder.
+#[cfg(debug_assertions)]
+fn stream_test(paths: &Paths, serial: String) {
+    use droiddeck_core::scrcpy;
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = rt.block_on(scrcpy::fetch_server(&sdk::http_client(), &paths.downloads())).expect("server");
+    let adb = paths.sdk_root().join("platform-tools").join("adb.exe");
+    let frames = Arc::new(AtomicU64::new(0));
+    let f2 = frames.clone();
+    let out = std::env::temp_dir().join("droiddeck-stream-test.bmp");
+    let o2 = out.clone();
+    let t0 = std::time::Instant::now();
+    let sink: screen::Sink = Arc::new(move |e| match e {
+        screen::Event::Frame(px) => {
+            let n = f2.fetch_add(1, Ordering::SeqCst) + 1;
+            if n == 1 {
+                println!("first frame {}x{} after {:?}", px.width(), px.height(), t0.elapsed());
+            }
+            if n == 20 {
+                let _ = std::fs::write(&o2, shots::bmp(px.width(), px.height(), px.as_bytes()));
+            }
+        }
+        screen::Event::Status(s) => println!("status: {s}"),
+        screen::Event::Ended(e) => println!("ended: {e:?}"),
+    });
+    let opts = scrcpy::StreamOptions { max_fps: 30, ..Default::default() };
+    let st = screen::Stream::start(adb, serial, server, opts, sink);
+    std::thread::sleep(Duration::from_secs(5));
+    println!("frame size {:?}, frames so far {}", st.frame_size(), frames.load(Ordering::SeqCst));
+    // Open the notification shade, then go home: both must change the picture.
+    st.send(&[scrcpy::Control::ExpandNotifications]);
+    std::thread::sleep(Duration::from_secs(2));
+    st.send(&scrcpy::Control::tap_key(scrcpy::keycode::HOME));
+    std::thread::sleep(Duration::from_secs(2));
+    println!("frames after input {}", frames.load(Ordering::SeqCst));
+    st.stop();
+    std::thread::sleep(Duration::from_secs(1));
+    println!("saved {}", out.display());
+}
+
 /// Debug builds only: with `DROIDDECK_SHOTS=<folder>`, walk through the main
 /// screens and dialogs, save each as a BMP, then quit. Used to review the UI.
 #[cfg(debug_assertions)]
@@ -1094,7 +1164,7 @@ mod shots {
     pub fn start(ui: &AppWindow, ctx: Arc<Ctx>, dir: PathBuf) {
         let _ = std::fs::create_dir_all(&dir);
         let first = move |c: &Arc<Ctx>| c.phones.lock().unwrap().first().map(|p| p.config.id.clone()).unwrap_or_default();
-        let steps: Vec<Step> = vec![
+        let mut steps: Vec<Step> = vec![
             ("01-phones", (1280.0, 800.0), 4000, Box::new(|w, _| w.invoke_navigate("phones".into()))),
             ("02-phones-narrow", (800.0, 600.0), 1200, Box::new(|_, _| {})),
             ("03-phones-wide", (1900.0, 1000.0), 1200, Box::new(|_, _| {})),
@@ -1113,7 +1183,30 @@ mod shots {
                 w.invoke_close_dialog();
                 w.invoke_open_clone(first(c).into());
             })),
+            ("10-screens", (1280.0, 800.0), 8000, Box::new(|w, _| {
+                w.invoke_close_dialog();
+                w.invoke_navigate("screens".into());
+            })),
+            ("11-screens-narrow", (800.0, 600.0), 1500, Box::new(|_, _| {})),
+            // Tap the search bar (frame coordinates, view = frame), then type.
+            ("12-screens-tap", (1280.0, 800.0), 4000, Box::new(move |_, c| {
+                let id = first(c);
+                let (fw, fh) = c.screen_frame_size(&id);
+                let (x, y, w, h) = (fw as f32 * 0.5, fh as f32 * 0.9, fw as f32, fh as f32);
+                c.screen_touch(&id, 0, x, y, w, h);
+                c.screen_touch(&id, 1, x, y, w, h);
+            })),
+            ("13-screens-typed", (1280.0, 800.0), 3000, Box::new(move |_, c| c.screen_key(&first(c), "droiddeck", false))),
+            ("14-screens-home", (1280.0, 800.0), 2500, Box::new(move |_, c| c.screen_nav(&first(c), "home"))),
+            ("15-screens-wide", (1900.0, 1000.0), 1500, Box::new(|_, _| {})),
+            ("16-screens-shot", (1280.0, 800.0), 4000, Box::new(move |_, c| c.screen_nav(&first(c), "screenshot"))),
         ];
+        // DROIDDECK_SHOTS_ONLY=screens: start the first phone and only shoot the Screens page.
+        if std::env::var("DROIDDECK_SHOTS_ONLY").as_deref() == Ok("screens") {
+            steps.retain(|s| s.0.contains("screens"));
+            steps.insert(0, ("00-booting", (1280.0, 800.0), 75000, Box::new(move |w, c| w.invoke_start(first(c).into()))));
+            steps.insert(0, ("00-loaded", (1280.0, 800.0), 3000, Box::new(|_, _| {})));
+        }
         let queue = Rc::new(RefCell::new(VecDeque::from(steps)));
         next(ui.as_weak(), ctx, dir, queue);
     }
@@ -1140,7 +1233,7 @@ mod shots {
     }
 
     /// 32-bit top-down BMP from RGBA bytes.
-    fn bmp(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
+    pub fn bmp(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
         let size = 54 + rgba.len() as u32;
         let mut v = Vec::with_capacity(size as usize);
         v.extend_from_slice(b"BM");

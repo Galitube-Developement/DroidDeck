@@ -306,6 +306,9 @@ impl Engine for GoogleEngine {
         if cfg.no_audio {
             extra.push("-no-audio".to_string());
         }
+        if cfg.headless {
+            extra.push("-no-window".to_string());
+        }
         let ramdisk = root::patched_ramdisk(&self.paths.instances().join(&cfg.id));
         if cfg.root && self.root_method(cfg) == RootMethod::Magisk && ramdisk.exists() {
             extra.push("-ramdisk".into());
@@ -394,6 +397,7 @@ mod tests {
             created: 1,
             cold_boot_next: false,
             no_audio: false,
+            headless: false,
         }
     }
 
@@ -455,6 +459,9 @@ mod tests {
         let s = e.start_command(&c, 5554);
         assert!(s.args.contains(&"-no-snapshot-load".to_string()));
         assert!(!s.args.contains(&"-no-audio".to_string()));
+        assert!(!s.args.contains(&"-no-window".to_string()));
+        let hidden = e.start_command(&InstanceConfig { headless: true, ..cfg() }, 5554);
+        assert!(hidden.args.contains(&"-no-window".to_string()));
         let quiet = e.start_command(&InstanceConfig { no_audio: true, ..cfg() }, 5554);
         assert!(quiet.args.contains(&"-no-audio".to_string()));
         assert!(!s.args.contains(&"-ramdisk".to_string()), "no patched ramdisk yet");

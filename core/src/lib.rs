@@ -12,6 +12,8 @@ pub mod manager;
 pub mod paths;
 pub mod prereq;
 pub mod root;
+pub mod scrcpy;
+pub mod yuv;
 pub mod sdk;
 
 pub use error::{Error, Result};

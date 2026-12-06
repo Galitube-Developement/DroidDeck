@@ -78,6 +78,15 @@ pub fn args_install(serial: &str, apk: &str) -> Vec<String> {
     with_serial(serial, &["install", "-r", apk])
 }
 
+/// Forward a local TCP port to a socket on the phone.
+pub fn args_forward(serial: &str, local_port: u16, remote: &str) -> Vec<String> {
+    with_serial(serial, &["forward", &format!("tcp:{local_port}"), remote])
+}
+
+pub fn args_forward_remove(serial: &str, local_port: u16) -> Vec<String> {
+    with_serial(serial, &["forward", "--remove", &format!("tcp:{local_port}")])
+}
+
 pub fn args_root(serial: &str, on: bool) -> Vec<String> {
     with_serial(serial, &[if on { "root" } else { "unroot" }])
 }

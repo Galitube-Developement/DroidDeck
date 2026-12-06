@@ -178,6 +178,7 @@ impl Manager {
             created: now_secs(),
             cold_boot_next: false,
             no_audio: false,
+            headless: false,
         };
         self.registry.save(&cfg)?;
         if let Err(e) = engine.create(&cfg) {
@@ -695,6 +696,7 @@ mod tests {
             height: a.height,
             dpi: a.dpi,
             no_audio: false,
+            headless: false,
             cold_boot_next: false,
         };
         let b = m.update(&a.id, upd.clone()).unwrap();
