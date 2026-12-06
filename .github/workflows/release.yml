@@ -53,9 +53,10 @@ jobs:
         run: |
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=${{ steps.version.outputs.version }}" installer\droiddeck.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Get-FileHash target\installer\*.exe -Algorithm SHA256 |
-            ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } |
-            Out-File -Encoding ascii target\installer\SHA256SUMS.txt
+          # LF line endings so `sha256sum -c SHA256SUMS.txt` works everywhere.
+          $sums = Get-FileHash target\installer\*.exe -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)`n" }
+          [IO.File]::WriteAllText("$PWD\target\installer\SHA256SUMS.txt", -join $sums)
 
       - uses: actions/upload-artifact@v4
         with:
