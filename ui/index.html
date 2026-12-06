@@ -11,50 +11,128 @@
     <div class="brand" title="DroidDeck">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><rect x="8" y="5" width="8" height="12" rx="1" class="screen"/></svg>
     </div>
-    <button class="rail-item" data-page="instances" disabled title="Arrives in M1">
-      <span class="pill"><svg viewBox="0 0 24 24"><path d="M4 6h7v5H4zM13 6h7v5h-7zM4 13h7v5H4zM13 13h7v5h-7z"/></svg></span>
+    <button class="rail-item active" data-page="phones">
+      <span class="pill"><svg viewBox="0 0 24 24"><path d="M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM13 13h7v6h-7z"/></svg></span>
       <span>Phones</span>
     </button>
-    <button class="rail-item active" data-page="setup">
+    <button class="rail-item" data-page="setup">
       <span class="pill"><svg viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm8.9 5 .1-1-.1-1 2.1-1.6-2-3.5-2.5 1a7 7 0 0 0-1.7-1L16.4 2h-4l-.4 2.6a7 7 0 0 0-1.7 1l-2.5-1-2 3.5L8 9.9 7.9 11v1l.1 1-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1l.4 2.6h4l.4-2.6c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5z" transform="scale(.9) translate(1.5 1.5)"/></svg></span>
       <span>Setup</span>
     </button>
   </nav>
 
   <main>
-    <header class="top">
-      <h1>Setup</h1>
-      <p class="sub">DroidDeck checks your PC and downloads the free Android tools it runs on. Nothing is bundled and there are no ads.</p>
-    </header>
-
-    <section class="card" id="prereq">
-      <div class="card-head">
+    <!-- Phones -->
+    <div class="page" id="page-phones">
+      <header class="top row">
         <div>
-          <h2>System check</h2>
-          <p class="sub" id="prereq-summary">Checking your PC…</p>
+          <h1>Phones</h1>
+          <p class="sub" id="phones-summary">Loading…</p>
         </div>
-        <button class="btn tonal" id="recheck">Check again</button>
-      </div>
-      <ul class="checks" id="checks"></ul>
-    </section>
+        <button class="btn filled" id="new-phone">
+          <svg viewBox="0 0 24 24" class="lead"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>New phone
+        </button>
+      </header>
 
-    <section class="card" id="sdk">
-      <div class="card-head">
-        <div>
-          <h2>Android tools</h2>
-          <p class="sub" id="sdk-summary">Looking up the latest versions…</p>
+      <div class="banner" id="tools-banner" hidden>
+        <span>Install the Android tools before creating phones.</span>
+        <button class="btn text" data-goto="setup">Open Setup</button>
+      </div>
+
+      <div class="grid" id="phones"></div>
+
+      <div class="empty" id="phones-empty" hidden>
+        <svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5"/></svg>
+        <h2>No phones yet</h2>
+        <p class="sub">Create one to start. You can run several at the same time.</p>
+      </div>
+    </div>
+
+    <!-- Setup -->
+    <div class="page" id="page-setup" hidden>
+      <header class="top">
+        <h1>Setup</h1>
+        <p class="sub">DroidDeck checks your PC and downloads the free Android tools it runs on. Nothing is bundled and there are no ads.</p>
+      </header>
+
+      <section class="card" id="prereq">
+        <div class="card-head">
+          <div>
+            <h2>System check</h2>
+            <p class="sub" id="prereq-summary">Checking your PC…</p>
+          </div>
+          <button class="btn tonal" id="recheck">Check again</button>
         </div>
-        <button class="btn filled" id="install" disabled>Install</button>
-      </div>
-      <ul class="components" id="components"></ul>
-      <div class="progress" id="progress" hidden>
-        <div class="progress-label" id="progress-label"></div>
-        <div class="bar"><div class="fill" id="progress-fill"></div></div>
-      </div>
-      <p class="path" id="sdk-root"></p>
-    </section>
+        <ul class="checks" id="checks"></ul>
+      </section>
+
+      <section class="card" id="sdk">
+        <div class="card-head">
+          <div>
+            <h2>Android tools</h2>
+            <p class="sub" id="sdk-summary">Looking up the latest versions…</p>
+          </div>
+          <button class="btn filled" id="install" disabled>Install</button>
+        </div>
+        <ul class="components" id="components"></ul>
+        <div class="progress" id="progress" hidden>
+          <div class="progress-label" id="progress-label"></div>
+          <div class="bar"><div class="fill" id="progress-fill"></div></div>
+        </div>
+        <p class="path" id="sdk-root"></p>
+      </section>
+    </div>
   </main>
 
+  <!-- New phone -->
+  <dialog id="create">
+    <form method="dialog" id="create-form">
+      <h2>New phone</h2>
+      <label class="field">
+        <span>Name</span>
+        <input id="f-name" required maxlength="40" autocomplete="off" />
+      </label>
+      <label class="field">
+        <span>Android version</span>
+        <select id="f-image"></select>
+      </label>
+      <label class="field">
+        <span>Screen</span>
+        <select id="f-screen"></select>
+      </label>
+      <div class="two">
+        <label class="field">
+          <span>CPU cores</span>
+          <select id="f-cores"></select>
+        </label>
+        <label class="field">
+          <span>Memory</span>
+          <select id="f-ram"></select>
+        </label>
+      </div>
+      <p class="hint" id="f-note"></p>
+      <div class="progress" id="create-progress" hidden>
+        <div class="progress-label" id="create-progress-label"></div>
+        <div class="bar"><div class="fill" id="create-progress-fill"></div></div>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn text" id="create-cancel">Cancel</button>
+        <button type="submit" class="btn filled" id="create-ok">Create</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Confirm -->
+  <dialog id="confirm">
+    <h2 id="confirm-title"></h2>
+    <p class="sub" id="confirm-text"></p>
+    <div class="actions">
+      <button class="btn text" id="confirm-no">Cancel</button>
+      <button class="btn danger" id="confirm-yes">Delete</button>
+    </div>
+  </dialog>
+
+  <!-- License -->
   <dialog id="license">
     <h2>Android SDK License</h2>
     <p class="sub">Google's tools are downloaded from Google under this license. Read it and accept to continue.</p>

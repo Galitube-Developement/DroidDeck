@@ -27,6 +27,11 @@ impl Paths {
         self.base.join("instances")
     }
 
+    /// DroidDeck's private `ANDROID_AVD_HOME` (holds `<id>.ini` pointers).
+    pub fn avd_home(&self) -> PathBuf {
+        self.base.join("avd")
+    }
+
     /// Temporary downloads.
     pub fn downloads(&self) -> PathBuf {
         self.base.join("downloads")
