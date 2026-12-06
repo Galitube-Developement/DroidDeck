@@ -67,19 +67,39 @@ Drag-and-drop APK install (`adb install`), shared folder (`adb push`/`pull`), sc
 4. **M3 Embedded display**: a scrcpy-server session per instance in our window, screenshots, rotation.
 5. **M4 Engine B**: `qemu.rs` with qcow2 overlays, ADB over TCP, and the root toggle. An engine dropdown in the create wizard.
 6. **M5 Gaming**: key-mapping engine plus the overlay editor, multi-sync, macros, FPS caps.
-7. **M6 Polish**: installer (Tauri bundler, MSI or NSIS), auto-update from GitHub releases, themes.
+7. **M6 Polish**: installer (MSI or NSIS around the Slint exe), auto-update from GitHub releases, themes.
+
+> Update 2026-12: the UI moved from Tauri + web to native Rust with **Slint** (`material` style, Material 3 look). Everything runs inside one native window.
+
+## Ideas borrowed from SimUtil
+[SimUtil](https://github.com/dungngminh/simutil) (MIT, Flutter) manages emulators for developers. These ideas fit DroidDeck; all are drawn in our own Material 3 style, no code or assets are copied.
+
+| Idea | DroidDeck version | Milestone |
+| --- | --- | --- |
+| Grid or spotlight layout | Running phones stream side by side; one large, the rest in a strip | M3 |
+| Bundled scrcpy server | Ship `scrcpy-server` (Apache-2.0) inside the app, no separate install | M3 |
+| Touch, swipe, nav buttons, typing on every stream | Back, home, recents, volume, rotate bar on each tile | M3 |
+| Headless start | Per-phone option: no emulator window (`-no-window`), shown only in our grid | M3 |
+| Launch options | Cold boot once, no audio (`-no-audio`), per phone | M2 |
+| Wipe data | "Wipe data" action in the phone menu (keeps the phone, factory resets it) | M2 |
+| Right-click menu per phone | All phone actions plus stream resolution, FPS and bit rate | M3 |
+| Screenshot or record one phone or the whole grid | PNG via `screencap`, MP4 via scrcpy recording; grid via ffmpeg | M3 |
+| Real phones over USB or Wi-Fi | List non-emulator adb devices; wireless ADB by pairing code or QR | M3 |
+| Scenarios on many devices at once | Same steps (tap, swipe, press, wait) on several phones, all starting together; base for multi-sync | M5 |
+| MCP server for AI agents | Loopback HTTP MCP: list, start, stop, tap, swipe, screenshot, install APK | M6 |
+| Tray menu | Start or stop phones from the tray, app keeps running when closed | M6 |
 
 ## Project layout (new repo)
 ```
 droiddeck/
-  src-tauri/src/{main.rs, engine/{mod.rs,google.rs,qemu.rs}, instances.rs, adb.rs, display.rs, root.rs, prereq.rs, input/{keymap.rs,sync.rs}}
-  src/ (web UI: routes/instances, routes/settings, components/KeymapEditor, components/InstanceCard)
+  core/src/{lib.rs, engine/{mod.rs,google.rs,qemu.rs}, instances.rs, manager.rs, adb.rs, display.rs, root.rs, prereq.rs, sdk/, input/{keymap.rs,sync.rs}}
+  app/  (native Slint UI: src/main.rs, ui/app.slint)
   docs/ (engine notes, root-toggle notes)
 ```
 
 ## Where it gets built and tested
 - This cloud container runs Linux with no Windows hypervisor. Here I can write the code, the Rust unit tests (config parsing, port allocation, command building) and the UI, then push to a GitHub repo.
-- The emulators themselves must run on the user's **Windows PC**: either attach the PC to this session through Remote Control, or the user clones and runs `npm run tauri dev` locally.
+- The emulators themselves must run on the user's **Windows PC**: either attach the PC to this session through Remote Control, or the user clones and runs `cargo run -p droiddeck` locally.
 - **Memory vault:** at the start of implementation, once the PC is attached, save this plan and the decisions (Tauri, both engines, root toggle) to `C:\Users\galit\Documents\Emerald Vaults\AIMemory`, following the vault's own conventions.
 
 ## Verification (per milestone)

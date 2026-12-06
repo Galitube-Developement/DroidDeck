@@ -9,6 +9,7 @@
 use super::{CommandSpec, Engine, EngineKind};
 use crate::error::{Error, Result};
 use crate::instances::{write_atomic, InstanceConfig};
+use crate::root::{self, RootMethod};
 use crate::sdk::{install, repo::Manifest};
 use crate::Paths;
 use serde::Serialize;
@@ -192,6 +193,19 @@ pub fn patch_ini(existing: &str, changes: &[(&str, &str)]) -> String {
     out
 }
 
+/// `config_ini` as key/value pairs, for [`patch_ini`].
+fn ini_pairs(ini: &str) -> Vec<(String, String)> {
+    ini.lines()
+        .filter_map(|l| l.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())))
+        .collect()
+}
+
+/// AVD files kept when the Android version changes; everything else (user
+/// data, overlays on the old image, snapshots) is erased.
+pub fn keep_on_wipe(name: &str) -> bool {
+    name == "config.ini" || name == "emulator-user.ini"
+}
+
 /// Contents of `<avd home>/<id>.ini`, the pointer the emulator looks up.
 pub fn pointer_ini(avd_dir: &Path, image: &ImageRef) -> String {
     format!("avd.ini.encoding=UTF-8\npath={}\ntarget={}\n", avd_dir.display(), image.platform)
@@ -219,6 +233,40 @@ impl GoogleEngine {
         self.paths.avd_home().join(format!("{id}.ini"))
     }
 
+    fn write_pointer(&self, cfg: &InstanceConfig, image: &ImageRef) -> Result<()> {
+        fs::create_dir_all(self.paths.avd_home())?;
+        write_atomic(&self.pointer_path(&cfg.id), pointer_ini(&self.avd_dir(&cfg.id), image).as_bytes())?;
+        Ok(())
+    }
+
+    /// Rewrite `config.ini` with `cfg`'s values, keeping lines the emulator added.
+    fn rewrite_config(&self, cfg: &InstanceConfig, image: &ImageRef) -> Result<()> {
+        let path = self.avd_dir(&cfg.id).join("config.ini");
+        let existing = fs::read_to_string(&path).unwrap_or_default();
+        let pairs = ini_pairs(&config_ini(cfg, image));
+        let refs: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        write_atomic(&path, patch_ini(&existing, &refs).as_bytes())?;
+        Ok(())
+    }
+
+    /// Erase user data (factory reset or Android version change).
+    fn wipe(&self, id: &str) -> Result<()> {
+        let dir = self.avd_dir(id);
+        for e in fs::read_dir(&dir)?.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if keep_on_wipe(&name) {
+                continue;
+            }
+            let p = e.path();
+            if p.is_dir() {
+                fs::remove_dir_all(p)?;
+            } else {
+                fs::remove_file(p)?;
+            }
+        }
+        Ok(())
+    }
+
     fn image(cfg: &InstanceConfig) -> Result<ImageRef> {
         ImageRef::parse(&cfg.image).ok_or_else(|| Error::Invalid(format!("unknown system image {}", cfg.image)))
     }
@@ -244,17 +292,28 @@ impl Engine for GoogleEngine {
         let dir = self.avd_dir(&cfg.id);
         fs::create_dir_all(&dir)?;
         write_atomic(&dir.join("config.ini"), config_ini(cfg, &image).as_bytes())?;
-        fs::create_dir_all(self.paths.avd_home())?;
-        write_atomic(&self.pointer_path(&cfg.id), pointer_ini(&dir, &image).as_bytes())?;
+        self.write_pointer(cfg, &image)?;
         // Some emulator builds refuse an SDK root without a platforms folder.
         fs::create_dir_all(self.paths.sdk_root().join("platforms"))?;
         Ok(())
     }
 
     fn start_command(&self, cfg: &InstanceConfig, port: u16) -> CommandSpec {
+        let mut extra = Vec::new();
+        if cfg.cold_boot_next {
+            extra.push("-no-snapshot-load".to_string());
+        }
+        if cfg.no_audio {
+            extra.push("-no-audio".to_string());
+        }
+        let ramdisk = root::patched_ramdisk(&self.paths.instances().join(&cfg.id));
+        if cfg.root && self.root_method(cfg) == RootMethod::Magisk && ramdisk.exists() {
+            extra.push("-ramdisk".into());
+            extra.push(ramdisk.display().to_string());
+        }
         CommandSpec {
             program: self.emulator_exe(),
-            args: vec![
+            args: [vec![
                 "-avd".into(),
                 cfg.id.clone(),
                 "-port".into(),
@@ -267,6 +326,8 @@ impl Engine for GoogleEngine {
                 "-netspeed".into(),
                 "full".into(),
             ],
+            extra]
+            .concat(),
             env: vec![
                 ("ANDROID_SDK_ROOT".into(), self.paths.sdk_root().display().to_string()),
                 ("ANDROID_HOME".into(), self.paths.sdk_root().display().to_string()),
@@ -285,6 +346,31 @@ impl Engine for GoogleEngine {
             fs::remove_file(p)?;
         }
         Ok(())
+    }
+
+    fn update(&self, old: &InstanceConfig, new: &InstanceConfig) -> Result<()> {
+        let image = Self::image(new)?;
+        if old.image != new.image {
+            self.wipe(&new.id)?;
+            // A patched ramdisk belongs to the old image.
+            let _ = fs::remove_file(root::patched_ramdisk(&self.paths.instances().join(&new.id)));
+        }
+        self.rewrite_config(new, &image)?;
+        self.write_pointer(new, &image)
+    }
+
+    fn finish_clone(&self, cfg: &InstanceConfig) -> Result<()> {
+        let image = Self::image(cfg)?;
+        self.rewrite_config(cfg, &image)?;
+        self.write_pointer(cfg, &image)
+    }
+
+    fn wipe_data(&self, cfg: &InstanceConfig) -> Result<()> {
+        self.wipe(&cfg.id)
+    }
+
+    fn root_method(&self, cfg: &InstanceConfig) -> RootMethod {
+        root::method_for_image(&cfg.image)
     }
 }
 
@@ -306,6 +392,8 @@ mod tests {
             dpi: 420,
             root: false,
             created: 1,
+            cold_boot_next: false,
+            no_audio: false,
         }
     }
 
@@ -357,6 +445,59 @@ mod tests {
         assert!(s.args.windows(2).any(|w| w == ["-gpu", "host"]));
         assert!(s.env.iter().any(|(k, v)| k == "ANDROID_AVD_HOME" && v.ends_with("avd")));
         assert_eq!(e.adb_serial(5556), "emulator-5556");
+    }
+
+    #[test]
+    fn start_command_adds_cold_boot_and_magisk_ramdisk() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = GoogleEngine::new(Paths::new(dir.path()));
+        let c = InstanceConfig { root: true, cold_boot_next: true, ..cfg() };
+        let s = e.start_command(&c, 5554);
+        assert!(s.args.contains(&"-no-snapshot-load".to_string()));
+        assert!(!s.args.contains(&"-no-audio".to_string()));
+        let quiet = e.start_command(&InstanceConfig { no_audio: true, ..cfg() }, 5554);
+        assert!(quiet.args.contains(&"-no-audio".to_string()));
+        assert!(!s.args.contains(&"-ramdisk".to_string()), "no patched ramdisk yet");
+        let rd = root::patched_ramdisk(&dir.path().join("instances").join(&c.id));
+        fs::create_dir_all(rd.parent().unwrap()).unwrap();
+        fs::write(&rd, "x").unwrap();
+        let s = e.start_command(&c, 5554);
+        let i = s.args.iter().position(|a| a == "-ramdisk").unwrap();
+        assert_eq!(s.args[i + 1], rd.display().to_string());
+        // Root off: stock ramdisk.
+        let s = e.start_command(&InstanceConfig { root: false, ..c }, 5554);
+        assert!(!s.args.contains(&"-ramdisk".to_string()));
+    }
+
+    #[test]
+    fn update_patches_config_and_wipes_on_version_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = GoogleEngine::new(Paths::new(dir.path()));
+        let c = cfg();
+        e.create(&c).unwrap();
+        let avd = e.avd_dir(&c.id);
+        fs::write(avd.join("config.ini"), fs::read_to_string(avd.join("config.ini")).unwrap() + "added.by.emulator=1\n").unwrap();
+        fs::write(avd.join("userdata-qemu.img"), "data").unwrap();
+        fs::create_dir_all(avd.join("snapshots")).unwrap();
+
+        let more_ram = InstanceConfig { ram_mb: 8192, ..c.clone() };
+        e.update(&c, &more_ram).unwrap();
+        let ini = fs::read_to_string(avd.join("config.ini")).unwrap();
+        assert_eq!(ini_value(&ini, "hw.ramSize"), Some("8192"));
+        assert_eq!(ini_value(&ini, "added.by.emulator"), Some("1"));
+        assert!(avd.join("userdata-qemu.img").exists(), "same version keeps data");
+
+        let a13 = InstanceConfig { image: "system-images;android-33;google_apis;x86_64".into(), ..more_ram.clone() };
+        e.update(&more_ram, &a13).unwrap();
+        assert!(!avd.join("userdata-qemu.img").exists());
+        assert!(!avd.join("snapshots").exists());
+        let ini = fs::read_to_string(avd.join("config.ini")).unwrap();
+        assert_eq!(ini_value(&ini, "image.sysdir.1"), Some("system-images/android-33/google_apis/x86_64/"));
+        assert_eq!(ini_value(&ini, "PlayStore.enabled"), Some("false"));
+        let ptr = fs::read_to_string(dir.path().join("avd").join(format!("{}.ini", c.id))).unwrap();
+        assert!(ptr.contains("target=android-33"));
+        assert_eq!(e.root_method(&a13), RootMethod::AdbRoot);
+        assert_eq!(e.root_method(&c), RootMethod::Magisk);
     }
 
     #[test]

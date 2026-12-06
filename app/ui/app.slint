@@ -1,0 +1,985 @@
+// DroidDeck native UI (Slint, Material style).
+import { LineEdit, ComboBox, ScrollView, Palette } from "std-widgets.slint";
+
+export struct CheckItem {
+    title: string,
+    detail: string,
+    hint: string,
+    status: string, // ok | warn | fail
+    fix: bool,
+}
+
+export struct ComponentItem {
+    name: string,
+    detail: string,
+    needed: bool,
+}
+
+export struct PhoneItem {
+    id: string,
+    name: string,
+    android: string,
+    play: bool,
+    specs: string,
+    state: string,       // stopped | starting | booting | running | stopping
+    state-label: string,
+    serial: string,
+    busy: bool,
+    busy-label: string,
+    root: bool,
+    restart-needed: bool,
+}
+
+export struct TargetItem {
+    id: string,
+    name: string,
+    checked: bool,
+}
+
+// ---------- Theme ----------
+// Material 3 tokens from a green seed. Our own palette, so the look does not
+// depend on the Windows accent color (Slint's material style follows it).
+export global Theme {
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <color> primary: dark ? #7CDB9B : #1B6C3F;
+    out property <color> on-primary: dark ? #003920 : #FFFFFF;
+    out property <color> primary-container: dark ? #005231 : #A4F4BB;
+    out property <color> on-primary-container: dark ? #A4F4BB : #00210F;
+    out property <color> secondary-container: dark ? #354A3B : #D1E8D5;
+    out property <color> on-secondary-container: dark ? #D1E8D5 : #0C1F13;
+    out property <color> surface: dark ? #101411 : #F6FBF4;
+    out property <color> surface-low: dark ? #181D19 : #F0F5EE;
+    out property <color> surface-container: dark ? #1C211D : #EAEFE8;
+    out property <color> surface-high: dark ? #262B27 : #E4EAE3;
+    out property <color> surface-highest: dark ? #313632 : #DFE4DD;
+    out property <color> on-surface: dark ? #E0E4DE : #171D19;
+    out property <color> on-surface-variant: dark ? #C0C9C0 : #404941;
+    out property <color> outline: dark ? #8A938A : #707970;
+    out property <color> outline-variant: dark ? #404941 : #C0C9C0;
+    out property <color> error: dark ? #FFB4AB : #BA1A1A;
+    out property <color> on-error: dark ? #690005 : #FFFFFF;
+    out property <color> warn: dark ? #F0C04A : #8A6100;
+}
+
+// ---------- Small building blocks ----------
+
+component Icon inherits Path {
+    in property <color> tint: Theme.on-surface;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    width: 20px;
+    height: 20px;
+    fill: tint;
+    stroke-width: 0;
+}
+
+component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> tip;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    background: ta.pressed && enabled ? Theme.on-surface.with-alpha(0.12) : ta.has-hover && enabled ? Theme.on-surface.with-alpha(0.08) : transparent;
+    opacity: enabled ? 1 : 0.38;
+    accessible-role: button;
+    accessible-label: tip;
+    Icon {
+        commands: icon;
+        tint: Theme.on-surface-variant;
+        width: 20px;
+        height: 20px;
+    }
+    ta := TouchArea {
+        mouse-cursor: enabled ? pointer : default;
+        clicked => { if (enabled) { root.clicked(); } }
+    }
+    if ta.has-hover && tip != "": Rectangle {
+        y: parent.height + 4px;
+        x: (parent.width - tl.preferred-width - 16px) / 2;
+        width: tl.preferred-width + 16px;
+        height: 24px;
+        border-radius: 4px;
+        background: Theme.on-surface;
+        tl := Text { text: tip; color: Theme.surface; font-size: 11px; }
+    }
+}
+
+// Material 3 button. kind: filled | tonal | text | danger | danger-text
+component M3Button inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <string> kind: "filled";
+    in property <bool> enabled: true;
+    callback clicked();
+    property <bool> filled: kind == "filled" || kind == "tonal" || kind == "danger";
+    property <color> bg: kind == "filled" ? Theme.primary : kind == "tonal" ? Theme.secondary-container : kind == "danger" ? Theme.error : transparent;
+    property <color> fg: !enabled ? Theme.on-surface.with-alpha(0.38)
+        : kind == "filled" ? Theme.on-primary : kind == "tonal" ? Theme.on-secondary-container
+        : kind == "danger" ? Theme.on-error : kind == "danger-text" ? Theme.error : Theme.primary;
+    height: 40px;
+    min-width: row.min-width;
+    preferred-width: row.preferred-width;
+    horizontal-stretch: 0;
+    border-radius: 20px;
+    background: !filled ? transparent : enabled ? bg : Theme.on-surface.with-alpha(0.12);
+    accessible-role: button;
+    accessible-label: text;
+    Rectangle {
+        border-radius: 20px;
+        background: !enabled ? transparent : ta.pressed ? fg.with-alpha(0.12) : ta.has-hover ? fg.with-alpha(0.08) : transparent;
+    }
+    row := HorizontalLayout {
+        padding-left: icon != "" ? 16px : filled ? 24px : 12px;
+        padding-right: filled ? 24px : 12px;
+        spacing: 8px;
+        alignment: center;
+        if icon != "": VerticalLayout {
+            alignment: center;
+            Icon { commands: icon; tint: fg; width: 18px; height: 18px; }
+        }
+        Text { text: root.text; color: fg; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+    }
+    ta := TouchArea {
+        mouse-cursor: enabled ? pointer : default;
+        clicked => { if (enabled) { root.clicked(); } }
+    }
+}
+
+// A row with a label (and optional note) and a Material 3 switch.
+component M3Switch inherits Rectangle {
+    in-out property <bool> checked;
+    in property <string> text;
+    in property <string> note;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    min-height: lay.min-height;
+    preferred-height: lay.preferred-height;
+    opacity: enabled ? 1 : 0.38;
+    accessible-role: switch;
+    accessible-label: text;
+    accessible-checked: checked;
+    lay := HorizontalLayout {
+        spacing: 16px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text { text: root.text; color: Theme.on-surface; font-size: 14px; wrap: word-wrap; }
+            if root.note != "": Text { text: root.note; color: Theme.on-surface-variant; font-size: 12px; wrap: word-wrap; }
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 52px;
+                height: 32px;
+                border-radius: 16px;
+                background: root.checked ? Theme.primary : Theme.surface-highest;
+                border-width: root.checked ? 0 : 2px;
+                border-color: Theme.outline;
+                animate background { duration: 120ms; }
+                thumb := Rectangle {
+                    property <length> size: root.checked ? 24px : 16px;
+                    width: size;
+                    height: size;
+                    border-radius: size / 2;
+                    x: root.checked ? parent.width - size - 4px : (parent.height - size) / 2;
+                    y: (parent.height - size) / 2;
+                    background: root.checked ? Theme.on-primary : Theme.outline;
+                    animate x, width, height { duration: 120ms; easing: ease-out; }
+                }
+            }
+        }
+    }
+    TouchArea {
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            if (root.enabled) {
+                root.checked = !root.checked;
+                root.toggled(root.checked);
+            }
+        }
+    }
+}
+
+// A row with a Material 3 checkbox.
+component CheckRow inherits Rectangle {
+    in-out property <bool> checked;
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    height: 40px;
+    opacity: enabled ? 1 : 0.38;
+    accessible-role: checkbox;
+    accessible-label: text;
+    accessible-checked: checked;
+    HorizontalLayout {
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 2px;
+                background: root.checked ? Theme.primary : transparent;
+                border-width: root.checked ? 0 : 2px;
+                border-color: Theme.on-surface-variant;
+                if root.checked: Icon { commands: "M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"; tint: Theme.on-primary; width: 16px; height: 16px; }
+            }
+        }
+        Text { text: root.text; color: Theme.on-surface; vertical-alignment: center; horizontal-stretch: 1; }
+    }
+    TouchArea {
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            if (root.enabled) {
+                root.checked = !root.checked;
+                root.toggled(root.checked);
+            }
+        }
+    }
+}
+
+component Section inherits Text {
+    color: Theme.primary;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <string> kind; // ok | warn | fail | plain | accent
+    height: 26px;
+    width: t.preferred-width + 20px;
+    border-radius: 8px;
+    background: kind == "ok" ? Theme.primary-container : kind == "warn" ? Theme.warn.with-alpha(0.18) : kind == "fail" ? Theme.error.with-alpha(0.18) : kind == "accent" ? Theme.secondary-container : Theme.surface-highest;
+    t := Text {
+        text: root.text;
+        font-size: 12px;
+        font-weight: 600;
+        color: kind == "ok" ? Theme.on-primary-container : kind == "warn" ? Theme.warn : kind == "fail" ? Theme.error : kind == "accent" ? Theme.on-secondary-container : Theme.on-surface-variant;
+    }
+}
+
+component StatusDot inherits Rectangle {
+    in property <string> status; // ok | warn | fail | wait
+    width: 28px;
+    height: 28px;
+    border-radius: 14px;
+    background: status == "ok" ? Theme.primary-container : status == "warn" ? Theme.warn.with-alpha(0.18) : status == "fail" ? Theme.error.with-alpha(0.18) : Theme.surface-highest;
+    Text {
+        text: status == "ok" ? "✓" : status == "warn" ? "!" : status == "fail" ? "✕" : "…";
+        font-weight: 700;
+        color: status == "ok" ? Theme.on-primary-container : status == "warn" ? Theme.warn : status == "fail" ? Theme.error : Theme.on-surface-variant;
+    }
+}
+
+component Card inherits Rectangle {
+    background: Theme.surface-container;
+    border-radius: 16px;
+}
+
+component Bar inherits Rectangle {
+    in property <float> value; // 0..1
+    height: 4px;
+    border-radius: 2px;
+    background: Theme.surface-highest;
+    Rectangle {
+        x: 0;
+        width: parent.width * Math.clamp(value, 0, 1);
+        height: parent.height;
+        border-radius: 2px;
+        background: Theme.primary;
+        animate width { duration: 200ms; }
+    }
+}
+
+component DialogFrame inherits Rectangle {
+    in property <string> title;
+    in property <length> dialog-width: 460px;
+    // Footer buttons, always visible below the scrolling content.
+    in property <string> cancel-text: "Cancel";
+    in property <string> ok-text;
+    in property <string> ok-kind: "filled";
+    in property <bool> buttons-enabled: true;
+    callback dismissed();
+    callback cancel();
+    callback ok();
+    property <length> footer-h: 76px;
+    background: #00000080;
+    TouchArea { clicked => { root.dismissed(); } }
+    card := Rectangle {
+        width: Math.min(dialog-width, root.width - 48px);
+        // +12px: the material ScrollView always reserves room for its bars.
+        height: Math.min(box.preferred-height + 12px + footer-h, root.height - 48px);
+        border-radius: 28px;
+        background: Theme.surface-high;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000060;
+        clip: true;
+        TouchArea { } // swallow clicks inside the dialog
+        // Scrolls when the window is too short for the dialog.
+        sv := ScrollView {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height - root.footer-h;
+                // Fixed content width with a 16px gutter for the scroll bar, so
+                // text wraps the same whether or not the bar shows.
+                content-width: card.width - 16px;
+                content-height: box.preferred-height;
+                box := VerticalLayout {
+                    width: card.width - 16px;
+                    height: self.preferred-height;
+                    padding: 24px;
+                    padding-right: 8px;
+                    padding-bottom: 8px;
+                    spacing: 14px;
+                    Text { text: title; font-size: 24px; color: Theme.on-surface; wrap: word-wrap; }
+                    @children
+                }
+            }
+            footer := HorizontalLayout {
+                x: 0;
+                y: parent.height - root.footer-h;
+                width: parent.width;
+                height: root.footer-h;
+                padding: 24px;
+                padding-top: 12px;
+                spacing: 8px;
+                alignment: end;
+                if root.cancel-text != "": M3Button {
+                    text: root.cancel-text;
+                    kind: "text";
+                    enabled: root.buttons-enabled;
+                    clicked => { root.cancel(); }
+                }
+                if root.ok-text != "": M3Button {
+                    text: root.ok-text;
+                    kind: root.ok-kind;
+                    enabled: root.buttons-enabled;
+                    clicked => { root.ok(); }
+                }
+            }
+    }
+}
+
+component Field inherits VerticalLayout {
+    in property <string> label;
+    spacing: 6px;
+    Text { text: label; font-size: 12px; font-weight: 600; color: Theme.on-surface-variant; }
+    @children
+}
+
+// ---------- Phone card ----------
+
+component PhoneCard inherits Card {
+    in property <PhoneItem> phone;
+    callback start();
+    callback stop();
+    callback restart();
+    callback settings();
+    callback clone();
+    callback install-apk();
+    callback copy-serial();
+    callback delete();
+
+    property <bool> on: phone.state != "stopped";
+    height: 192px;
+    border-width: phone.state == "running" ? 1px : 0;
+    border-color: Theme.primary.with-alpha(0.5);
+
+    VerticalLayout {
+        padding: 16px;
+        padding-left: 20px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: phone.name;
+                font-size: 16px;
+                font-weight: 600;
+                overflow: elide;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            Chip {
+                text: phone.busy && phone.busy-label != "" ? phone.busy-label : phone.state-label;
+                kind: phone.state == "running" ? "ok" : phone.state == "stopped" ? "plain" : "warn";
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: LayoutAlignment.start;
+            Text { text: "Android " + phone.android; color: Theme.on-surface-variant; vertical-alignment: center; }
+            if phone.play: Chip { text: "Play"; kind: "accent"; height: 20px; }
+            if phone.root: Chip { text: "Root"; kind: "warn"; height: 20px; }
+        }
+        Text { text: phone.specs; color: Theme.on-surface-variant; font-size: 13px; }
+        Text {
+            text: phone.restart-needed ? "Restart to apply the root change" : phone.serial;
+            font-size: 12px;
+            font-family: phone.restart-needed ? "" : "Cascadia Mono";
+            color: phone.restart-needed ? Theme.warn : Theme.on-surface-variant;
+        }
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout {
+            spacing: 4px;
+            if !on: M3Button {
+                text: "Start";
+                icon: "M8 5v14l11-7z";
+                enabled: !phone.busy;
+                clicked => { root.start(); }
+            }
+            if on && phone.restart-needed: M3Button {
+                text: "Restart";
+                icon: "M17.65 6.35A8 8 0 1 0 19.73 14h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4z";
+                enabled: !phone.busy && phone.state == "running";
+                clicked => { root.restart(); }
+            }
+            if on && !phone.restart-needed: M3Button {
+                text: "Stop";
+                kind: "tonal";
+                icon: "M6 6h12v12H6z";
+                enabled: !phone.busy && phone.state != "stopping";
+                clicked => { root.stop(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            IconButton {
+                icon: "M12 3 5 10h4v6h6v-6h4zM5 19h14v2H5z";
+                tip: "Install APK";
+                enabled: phone.state == "running" && !phone.busy;
+                clicked => { root.install-apk(); }
+            }
+            if phone.serial != "": IconButton {
+                icon: "M8 3h11v13h-2V5H8zM5 7h10v14H5z";
+                tip: "Copy adb serial";
+                clicked => { root.copy-serial(); }
+            }
+            IconButton {
+                icon: "M4 4h9v2H6v9H4zm4 4h12v12H8z";
+                tip: on ? "Stop the phone to clone it" : "Clone";
+                enabled: !on && !phone.busy;
+                clicked => { root.clone(); }
+            }
+            IconButton {
+                icon: "M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zm8.4 4.5.1-1-.1-1 2-1.6-2-3.4-2.4 1a7 7 0 0 0-1.7-1L16 2h-4l-.4 2.5a7 7 0 0 0-1.7 1l-2.4-1-2 3.4L7.6 11l-.1 1 .1 1-2 1.6 2 3.4 2.4-1c.5.4 1.1.7 1.7 1L12 22h4l.4-2.5c.6-.3 1.2-.6 1.7-1l2.4 1 2-3.4z";
+                tip: "Settings";
+                enabled: !phone.busy;
+                clicked => { root.settings(); }
+            }
+            IconButton {
+                icon: "M9 3h6l1 2h4v2H4V5h4zm-3 6h12l-1 12H7z";
+                tip: on ? "Stop the phone to delete it" : "Delete";
+                enabled: !on && !phone.busy;
+                clicked => { root.delete(); }
+            }
+        }
+    }
+}
+
+// ---------- Window ----------
+
+export component AppWindow inherits Window {
+    title: "DroidDeck";
+    icon: @image-url("../icons/icon.png");
+    preferred-width: 1100px;
+    preferred-height: 760px;
+    min-width: 760px;
+    min-height: 520px;
+    default-font-family: "Segoe UI";
+    background: Theme.surface;
+
+    in-out property <string> page: "phones";
+
+    // Setup
+    in property <[CheckItem]> checks;
+    in property <string> prereq-summary: "Checking your PC…";
+    in property <bool> checking;
+    in property <[ComponentItem]> components;
+    in property <string> sdk-summary: "Looking up the latest versions…";
+    in property <string> sdk-root;
+    in property <bool> sdk-install-enabled;
+    in property <string> sdk-install-label: "Install";
+    in property <bool> sdk-installing;
+    in property <string> progress-label;
+    in property <float> progress-value;
+
+    // Phones
+    in property <[PhoneItem]> phones;
+    in property <string> phones-summary: "Loading…";
+    in property <bool> tools-ready: true;
+
+    // Shared lists for the dialogs
+    in property <[string]> image-labels;
+    in property <[string]> screen-labels;
+    in property <[string]> core-labels;
+    in property <[string]> ram-labels;
+
+    // Dialog state: "" | create | settings | confirm | license | clone | targets
+    in-out property <string> dialog;
+    in-out property <string> dialog-id;
+    in property <string> dialog-note;
+    in property <bool> dialog-busy;
+
+    in-out property <string> f-name;
+    in-out property <int> f-image;
+    in-out property <int> f-screen;
+    in-out property <int> f-cores;
+    in-out property <int> f-ram;
+    in-out property <bool> f-root;
+    in property <bool> f-running;
+    in property <string> f-root-note;
+    in-out property <bool> f-no-audio;
+    in-out property <bool> f-cold-boot;
+
+    in property <string> confirm-title;
+    in property <string> confirm-text;
+    in property <string> confirm-button: "Delete";
+    // What confirm-yes does: "delete" | "wipe"
+    in-out property <string> confirm-action;
+    in property <string> license-text;
+    in property <string> targets-title;
+    in-out property <[TargetItem]> targets;
+
+    in property <string> snack;
+    in property <bool> snack-visible;
+
+    callback navigate(string);
+    callback recheck();
+    callback enable-whpx();
+    callback install-tools();
+
+    callback new-phone();
+    callback create-phone();
+    callback start(string);
+    callback stop(string);
+    callback restart(string);
+    callback open-settings(string);
+    callback save-settings();
+    callback root-toggled(bool);
+    callback open-clone(string);
+    callback do-clone();
+    callback install-apk(string);
+    callback copy-serial(string);
+    callback ask-delete(string);
+    callback confirm-yes();
+    callback ask-wipe();
+    callback license-answer(bool);
+    callback install-targets();
+    callback image-changed();
+    callback close-dialog();
+
+    HorizontalLayout {
+        // Navigation rail
+        Rectangle {
+            width: 88px;
+            background: Theme.surface-low;
+            VerticalLayout {
+                padding-top: 16px;
+                spacing: 12px;
+                alignment: LayoutAlignment.start;
+                HorizontalLayout {
+                    alignment: center;
+                    padding-bottom: 12px;
+                    Rectangle {
+                        width: 48px;
+                        height: 48px;
+                        border-radius: 14px;
+                        background: Theme.primary-container;
+                        Icon { commands: "M8.5 2h7A2.5 2.5 0 0 1 18 4.5v15a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 6 19.5v-15A2.5 2.5 0 0 1 8.5 2zM8 5v12h8V5z"; tint: Theme.on-primary-container; width: 26px; height: 26px; }
+                    }
+                }
+                for item in [
+                    { id: "phones", label: "Phones", icon: "M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM13 13h7v6h-7z" },
+                    { id: "setup", label: "Setup", icon: "M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zm8.4 4.5.1-1-.1-1 2-1.6-2-3.4-2.4 1a7 7 0 0 0-1.7-1L16 2h-4l-.4 2.5a7 7 0 0 0-1.7 1l-2.4-1-2 3.4L7.6 11l-.1 1 .1 1-2 1.6 2 3.4 2.4-1c.5.4 1.1.7 1.7 1L12 22h4l.4-2.5c.6-.3 1.2-.6 1.7-1l2.4 1 2-3.4z" },
+                ]: VerticalLayout {
+                    spacing: 4px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 56px;
+                            height: 32px;
+                            border-radius: 16px;
+                            background: root.page == item.id ? Theme.secondary-container : nav-ta.has-hover ? Theme.on-surface.with-alpha(0.08) : transparent;
+                            Icon { commands: item.icon; tint: root.page == item.id ? Theme.on-secondary-container : Theme.on-surface-variant; }
+                            nav-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.navigate(item.id); }
+                            }
+                        }
+                    }
+                    Text { text: item.label; horizontal-alignment: center; font-size: 12px; font-weight: 600; color: root.page == item.id ? Theme.on-surface : Theme.on-surface-variant; }
+                }
+            }
+        }
+
+        // Pages
+        Rectangle {
+            horizontal-stretch: 1;
+
+            // ----- Phones -----
+            if root.page == "phones": ScrollView {
+                property <length> content-w: Math.min(self.visible-width - 64px, 1600px);
+                property <int> cols: Math.max(1, Math.floor((content-w + 16px) / 296px));
+                property <length> card-w: (content-w - (cols - 1) * 16px) / cols;
+                property <int> rows: Math.ceil(root.phones.length / cols);
+                content-height: 140px + rows * 208px + 48px;
+                content-width: self.visible-width;
+
+                Rectangle {
+                    x: (parent.visible-width - content-w) / 2;
+                    y: 28px;
+                    width: content-w;
+                    height: phones-head.preferred-height;
+                    phones-head := HorizontalLayout {
+                        VerticalLayout {
+                            alignment: LayoutAlignment.start;
+                            spacing: 4px;
+                            Text { text: "Phones"; font-size: 28px; color: Theme.on-surface; }
+                            Text { text: root.phones-summary; color: Theme.on-surface-variant; }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        VerticalLayout {
+                            alignment: center;
+                            M3Button {
+                                text: "New phone";
+                                icon: "M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z";
+                                clicked => { root.new-phone(); }
+                            }
+                        }
+                    }
+                }
+
+                if !root.tools-ready: Rectangle {
+                    x: (parent.visible-width - content-w) / 2;
+                    y: 100px;
+                    width: content-w;
+                    height: 40px;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: LayoutAlignment.start;
+                        Text { text: "Install the Android tools before creating phones."; color: Theme.warn; vertical-alignment: center; }
+                        M3Button { text: "Open Setup"; kind: "tonal"; clicked => { root.navigate("setup"); } }
+                    }
+                }
+
+                for phone[i] in root.phones: PhoneCard {
+                    x: (parent.visible-width - content-w) / 2 + Math.mod(i, cols) * (card-w + 16px);
+                    y: 140px + Math.floor(i / cols) * 208px;
+                    width: card-w;
+                    phone: phone;
+                    start => { root.start(phone.id); }
+                    stop => { root.stop(phone.id); }
+                    restart => { root.restart(phone.id); }
+                    settings => { root.open-settings(phone.id); }
+                    clone => { root.open-clone(phone.id); }
+                    install-apk => { root.install-apk(phone.id); }
+                    copy-serial => { root.copy-serial(phone.id); }
+                    delete => { root.ask-delete(phone.id); }
+                }
+
+                if root.phones.length == 0: VerticalLayout {
+                    x: (parent.visible-width - content-w) / 2;
+                    y: 180px;
+                    width: content-w;
+                    spacing: 8px;
+                    alignment: LayoutAlignment.start;
+                    Text { text: "No phones yet"; font-size: 22px; color: Theme.on-surface; horizontal-alignment: center; }
+                    Text { text: "Create one to start. You can run several at the same time."; color: Theme.on-surface-variant; horizontal-alignment: center; }
+                    Text { text: "Tip: drop an APK file on the window to install it on running phones."; color: Theme.on-surface-variant; font-size: 12px; horizontal-alignment: center; }
+                }
+            }
+
+            // ----- Setup -----
+            if root.page == "setup": ScrollView {
+                property <length> content-w: Math.min(self.visible-width - 64px, 1040px);
+                content-width: self.visible-width;
+                content-height: setup-col.preferred-height + 56px;
+                setup-col := VerticalLayout {
+                    x: (parent.visible-width - content-w) / 2;
+                    y: 28px;
+                    width: content-w;
+                    spacing: 20px;
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text { text: "Setup"; font-size: 28px; color: Theme.on-surface; }
+                        Text { text: "DroidDeck checks your PC and downloads the free Android tools it runs on. Nothing is bundled and there are no ads."; color: Theme.on-surface-variant; wrap: word-wrap; }
+                    }
+                    Card {
+                        VerticalLayout {
+                            padding: 20px;
+                            padding-left: 24px;
+                            padding-right: 24px;
+                            spacing: 4px;
+                            HorizontalLayout {
+                                spacing: 16px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    Text { text: "System check"; font-size: 18px; font-weight: 600; color: Theme.on-surface; }
+                                    Text { text: root.prereq-summary; color: Theme.on-surface-variant; wrap: word-wrap; }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    M3Button { text: "Check again"; kind: "tonal"; enabled: !root.checking; clicked => { root.recheck(); } }
+                                }
+                            }
+                            for c in root.checks: HorizontalLayout {
+                                padding-top: 10px;
+                                padding-bottom: 10px;
+                                spacing: 12px;
+                                VerticalLayout { alignment: center; StatusDot { status: c.status; } }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    Text { text: c.title; font-weight: 600; color: Theme.on-surface; }
+                                    Text { text: c.detail; color: Theme.on-surface-variant; wrap: word-wrap; }
+                                    if c.hint != "": Text { text: c.hint; color: Theme.on-surface-variant; font-size: 12px; wrap: word-wrap; }
+                                }
+                                if c.fix: VerticalLayout {
+                                    alignment: center;
+                                    M3Button { text: "Turn on"; clicked => { root.enable-whpx(); } }
+                                }
+                            }
+                        }
+                    }
+                    Card {
+                        VerticalLayout {
+                            padding: 20px;
+                            padding-left: 24px;
+                            padding-right: 24px;
+                            spacing: 4px;
+                            HorizontalLayout {
+                                spacing: 16px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    Text { text: "Android tools"; font-size: 18px; font-weight: 600; color: Theme.on-surface; }
+                                    Text { text: root.sdk-summary; color: Theme.on-surface-variant; wrap: word-wrap; }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    M3Button {
+                                        text: root.sdk-install-label;
+                                        icon: "M5 20h14v-2H5zM19 9h-4V3H9v6H5l7 7z";
+                                        enabled: root.sdk-install-enabled && !root.sdk-installing;
+                                        clicked => { root.install-tools(); }
+                                    }
+                                }
+                            }
+                            for c in root.components: HorizontalLayout {
+                                padding-top: 10px;
+                                padding-bottom: 10px;
+                                spacing: 12px;
+                                VerticalLayout { alignment: center; StatusDot { status: c.needed ? "wait" : "ok"; } }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    Text { text: c.name; font-weight: 600; color: Theme.on-surface; }
+                                    Text { text: c.detail; color: Theme.on-surface-variant; }
+                                }
+                                VerticalLayout { alignment: center; Chip { text: c.needed ? "Needed" : "Installed"; kind: c.needed ? "plain" : "ok"; } }
+                            }
+                            if root.sdk-installing: VerticalLayout {
+                                padding-top: 8px;
+                                spacing: 6px;
+                                Text { text: root.progress-label; font-size: 13px; color: Theme.on-surface-variant; }
+                                Bar { value: root.progress-value; }
+                            }
+                            Text { text: root.sdk-root; font-size: 12px; color: Theme.on-surface-variant; wrap: word-wrap; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- Dialogs ----------
+
+    if root.dialog == "create" || root.dialog == "settings": DialogFrame {
+        title: root.dialog == "create" ? "New phone" : "Phone settings";
+        ok-text: root.dialog == "create" ? "Create" : "Save";
+        buttons-enabled: !root.dialog-busy;
+        dismissed => { if (!root.dialog-busy) { root.close-dialog(); } }
+        cancel => { root.close-dialog(); }
+        ok => { if (root.dialog == "create") { root.create-phone(); } else { root.save-settings(); } }
+        Field {
+            label: "Name";
+            LineEdit { text <=> root.f-name; enabled: !root.dialog-busy; height: 48px; }
+        }
+        Field {
+            label: "Android version";
+            ComboBox {
+                height: 48px;
+                model: root.image-labels;
+                current-index <=> root.f-image;
+                enabled: !root.dialog-busy && !root.f-running;
+                selected => { root.image-changed(); }
+            }
+        }
+        Field {
+            label: "Screen";
+            ComboBox {
+                height: 48px; model: root.screen-labels; current-index <=> root.f-screen; enabled: !root.dialog-busy && !root.f-running; }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            Field {
+                label: "CPU cores";
+                ComboBox {
+                height: 48px; model: root.core-labels; current-index <=> root.f-cores; enabled: !root.dialog-busy && !root.f-running; }
+            }
+            Field {
+                label: "Memory";
+                ComboBox {
+                height: 48px; model: root.ram-labels; current-index <=> root.f-ram; enabled: !root.dialog-busy && !root.f-running; }
+            }
+        }
+        if root.dialog-note != "": Text { text: root.dialog-note; font-size: 12px; color: Theme.on-surface-variant; wrap: word-wrap; }
+        if root.dialog == "settings": VerticalLayout {
+            spacing: 10px;
+            padding-top: 6px;
+            Section { text: "Root"; }
+            M3Switch {
+                text: "Root access";
+                note: root.f-root-note;
+                checked <=> root.f-root;
+                enabled: !root.dialog-busy;
+                toggled(on) => { root.root-toggled(on); }
+            }
+            Section { text: "Launch options"; }
+            M3Switch {
+                text: "Start without sound";
+                checked <=> root.f-no-audio;
+                enabled: !root.dialog-busy;
+            }
+            M3Switch {
+                text: "Cold boot next time";
+                note: "Starts Android fresh instead of resuming the quick-boot snapshot. Turns itself off after one start.";
+                checked <=> root.f-cold-boot;
+                enabled: !root.dialog-busy;
+            }
+            Section { text: "Reset"; }
+            HorizontalLayout {
+                spacing: 16px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Text { text: "Wipe data"; color: Theme.on-surface; font-size: 14px; }
+                    Text {
+                        text: root.f-running ? "Stop the phone first." : "Erases all apps, accounts and files. The phone and its settings stay.";
+                        color: Theme.on-surface-variant;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    M3Button {
+                        text: "Wipe…";
+                        kind: "danger-text";
+                        enabled: !root.dialog-busy && !root.f-running;
+                        clicked => { root.ask-wipe(); }
+                    }
+                }
+            }
+        }
+        if root.dialog-busy: VerticalLayout {
+            spacing: 6px;
+            Text { text: root.progress-label; font-size: 13px; color: Theme.on-surface-variant; }
+            Bar { value: root.progress-value; }
+        }
+    }
+
+    if root.dialog == "clone": DialogFrame {
+        title: "Clone phone";
+        ok-text: "Clone";
+        buttons-enabled: !root.dialog-busy;
+        dismissed => { if (!root.dialog-busy) { root.close-dialog(); } }
+        cancel => { root.close-dialog(); }
+        ok => { root.do-clone(); }
+        Text { text: "The copy gets the same apps, data and settings."; color: Theme.on-surface-variant; wrap: word-wrap; }
+        Field {
+            label: "Name of the copy";
+            LineEdit { text <=> root.f-name; enabled: !root.dialog-busy; height: 48px; }
+        }
+        if root.dialog-busy: Text { text: "Copying… large phones take a moment."; font-size: 13px; color: Theme.on-surface-variant; }
+    }
+
+    if root.dialog == "confirm": DialogFrame {
+        title: root.confirm-title;
+        ok-text: root.confirm-button;
+        ok-kind: "danger";
+        dismissed => { root.close-dialog(); }
+        cancel => { root.close-dialog(); }
+        ok => { root.confirm-yes(); }
+        Text { text: root.confirm-text; color: Theme.on-surface-variant; wrap: word-wrap; }
+    }
+
+    if root.dialog == "license": DialogFrame {
+        title: "Android SDK License";
+        dialog-width: 680px;
+        cancel-text: "Decline";
+        ok-text: "Accept";
+        dismissed => { root.license-answer(false); }
+        cancel => { root.license-answer(false); }
+        ok => { root.license-answer(true); }
+        Text { text: "Google's tools are downloaded from Google under this license. Read it and accept to continue."; color: Theme.on-surface-variant; wrap: word-wrap; }
+        Rectangle {
+            height: 360px;
+            border-radius: 12px;
+            background: Theme.surface-container;
+            ScrollView {
+                content-height: lic.preferred-height + 24px;
+                lic := Text {
+                    x: 12px;
+                    y: 12px;
+                    width: parent.visible-width - 24px;
+                    text: root.license-text;
+                    color: Theme.on-surface;
+                    font-family: "Cascadia Mono";
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+
+    if root.dialog == "targets": DialogFrame {
+        title: root.targets-title;
+        ok-text: "Install";
+        buttons-enabled: !root.dialog-busy;
+        dismissed => { if (!root.dialog-busy) { root.close-dialog(); } }
+        cancel => { root.close-dialog(); }
+        ok => { root.install-targets(); }
+        Text { text: "Pick the phones to install it on."; color: Theme.on-surface-variant; }
+        for t[i] in root.targets: CheckRow {
+            text: t.name;
+            checked: t.checked;
+            enabled: !root.dialog-busy;
+            toggled(on) => { root.targets[i].checked = on; }
+        }
+        if root.dialog-busy: Text { text: root.progress-label; font-size: 13px; color: Theme.on-surface-variant; }
+    }
+
+    // Snackbar
+    Rectangle {
+        x: (root.width - self.width) / 2;
+        y: root.snack-visible ? root.height - self.height - 24px : root.height + 8px;
+        width: Math.min(snack-text.preferred-width + 32px, root.width - 48px);
+        height: snack-text.preferred-height + 28px;
+        border-radius: 4px;
+        background: Theme.on-surface;
+        drop-shadow-blur: 8px;
+        drop-shadow-color: #00000050;
+        animate y { duration: 200ms; easing: ease-out; }
+        snack-text := Text {
+            x: 16px;
+            width: parent.width - 32px;
+            text: root.snack;
+            color: Theme.surface;
+            wrap: word-wrap;
+        }
+    }
+}

@@ -5,6 +5,7 @@ pub mod google;
 
 use crate::error::Result;
 use crate::instances::InstanceConfig;
+use crate::root::RootMethod;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -45,6 +46,30 @@ pub trait Engine: Send + Sync {
     /// Remove the engine's files for an instance (the instance folder itself
     /// is removed by the registry).
     fn delete(&self, cfg: &InstanceConfig) -> Result<()>;
+
+    /// Apply changed settings to a stopped instance. Changing the Android
+    /// version erases the phone's data.
+    fn update(&self, old: &InstanceConfig, new: &InstanceConfig) -> Result<()>;
+
+    /// The instance folder was copied from another instance: make the copy
+    /// its own (ids, names, pointers).
+    fn finish_clone(&self, cfg: &InstanceConfig) -> Result<()>;
+
+    /// Factory reset: erase apps and user data, keep the phone and its settings.
+    fn wipe_data(&self, cfg: &InstanceConfig) -> Result<()>;
+
+    fn root_method(&self, cfg: &InstanceConfig) -> RootMethod;
+}
+
+/// Files and folders a clone must not copy: run-time locks, the generated
+/// hardware file that holds absolute paths, the quick-boot snapshots (they
+/// point at the original's files) and logs.
+pub fn skip_when_cloning(name: &str) -> bool {
+    name.ends_with(".lock")
+        || name == "snapshots"
+        || name.starts_with("hardware-qemu.ini")
+        || name == "emulator.log"
+        || name == "config.json"
 }
 
 /// Console ports adb scans on its own: 5554, 5556 … 5584 (16 instances).
@@ -77,6 +102,16 @@ mod tests {
         let all: Vec<u16> = (FIRST_PORT..=LAST_PORT).step_by(2).collect();
         assert_eq!(all.len(), 16);
         assert_eq!(pick_port(&all, |_| true), None);
+    }
+
+    #[test]
+    fn clone_skips_runtime_files() {
+        for n in ["multiinstance.lock", "hardware-qemu.ini", "hardware-qemu.ini.lock", "snapshots", "emulator.log", "config.json"] {
+            assert!(skip_when_cloning(n), "{n}");
+        }
+        for n in ["userdata-qemu.img", "config.ini", "root", "avd", "cache.img.qcow2"] {
+            assert!(!skip_when_cloning(n), "{n}");
+        }
     }
 
     #[test]

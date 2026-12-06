@@ -55,18 +55,81 @@ pub fn args_emu_kill(serial: &str) -> Vec<String> {
     ["-s", serial, "emu", "kill"].map(String::from).to_vec()
 }
 
+fn with_serial(serial: &str, rest: &[&str]) -> Vec<String> {
+    ["-s", serial].iter().chain(rest).map(|s| s.to_string()).collect()
+}
+
+pub fn args_push(serial: &str, local: &str, remote: &str) -> Vec<String> {
+    with_serial(serial, &["push", local, remote])
+}
+
+pub fn args_pull(serial: &str, remote: &str, local: &str) -> Vec<String> {
+    with_serial(serial, &["pull", remote, local])
+}
+
+pub fn args_shell(serial: &str, cmd: &[&str]) -> Vec<String> {
+    let mut v = with_serial(serial, &["shell"]);
+    v.extend(cmd.iter().map(|s| s.to_string()));
+    v
+}
+
+/// Install or update an APK, keeping its data.
+pub fn args_install(serial: &str, apk: &str) -> Vec<String> {
+    with_serial(serial, &["install", "-r", apk])
+}
+
+pub fn args_root(serial: &str, on: bool) -> Vec<String> {
+    with_serial(serial, &[if on { "root" } else { "unroot" }])
+}
+
 /// Run adb and return stdout. Gives up after `timeout` so a stuck device
 /// never freezes the UI.
 pub fn run(adb: &Path, args: &[String], timeout: Duration) -> std::io::Result<String> {
+    run_inner(adb, args, timeout, false)
+}
+
+/// Like [`run`], with stderr appended (adb prints install and push errors there).
+pub fn run_all(adb: &Path, args: &[String], timeout: Duration) -> std::io::Result<String> {
+    run_inner(adb, args, timeout, true)
+}
+
+fn run_inner(adb: &Path, args: &[String], timeout: Duration, stderr: bool) -> std::io::Result<String> {
+    use std::io::Read;
+    use std::sync::mpsc;
     let mut cmd = Command::new(adb);
-    cmd.args(args).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+    cmd.args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(if stderr { std::process::Stdio::piped() } else { std::process::Stdio::null() });
     hide_console(&mut cmd);
     let mut child = cmd.spawn()?;
+    // Read both pipes on their own threads so a chatty command can't fill a
+    // pipe and stall.
+    let (tx, rx) = mpsc::channel::<(u8, String)>();
+    let mut readers = 0;
+    if let Some(mut o) = child.stdout.take() {
+        let tx = tx.clone();
+        readers += 1;
+        std::thread::spawn(move || {
+            let mut s = String::new();
+            let _ = o.read_to_string(&mut s);
+            let _ = tx.send((0, s));
+        });
+    }
+    if let Some(mut e) = child.stderr.take() {
+        let tx = tx.clone();
+        readers += 1;
+        std::thread::spawn(move || {
+            let mut s = String::new();
+            let _ = e.read_to_string(&mut s);
+            let _ = tx.send((1, s));
+        });
+    }
+    drop(tx);
     let start = std::time::Instant::now();
     loop {
         if child.try_wait()?.is_some() {
-            let out = child.wait_with_output()?;
-            return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+            break;
         }
         if start.elapsed() > timeout {
             let _ = child.kill();
@@ -74,6 +137,17 @@ pub fn run(adb: &Path, args: &[String], timeout: Duration) -> std::io::Result<St
         }
         std::thread::sleep(Duration::from_millis(20));
     }
+    let (mut out, mut err) = (String::new(), String::new());
+    for _ in 0..readers {
+        // A pipe still held by a background adb server would never close.
+        match rx.recv_timeout(Duration::from_secs(2)) {
+            Ok((0, s)) => out = s,
+            Ok((_, s)) => err = s,
+            Err(_) => break,
+        }
+    }
+    out.push_str(&err);
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -103,5 +177,8 @@ mod tests {
         assert_eq!(emulator_serial(5556), "emulator-5556");
         assert_eq!(args_emu_kill("emulator-5554"), ["-s", "emulator-5554", "emu", "kill"]);
         assert_eq!(args_boot_completed("x").last().unwrap(), "sys.boot_completed");
+        assert_eq!(args_install("e", "C:/a b.apk"), ["-s", "e", "install", "-r", "C:/a b.apk"]);
+        assert_eq!(args_shell("e", &["sh", "/x.sh"]), ["-s", "e", "shell", "sh", "/x.sh"]);
+        assert_eq!(args_root("e", false), ["-s", "e", "unroot"]);
     }
 }

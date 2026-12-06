@@ -23,12 +23,75 @@ pub struct InstanceConfig {
     pub width: u32,
     pub height: u32,
     pub dpi: u32,
-    /// Root toggle (applied in M2).
+    /// Root toggle. Applies on the next boot.
     #[serde(default)]
     pub root: bool,
     /// Seconds since the Unix epoch.
     #[serde(default)]
     pub created: u64,
+    /// Skip the quick-boot snapshot on the next start (set after settings or
+    /// root changes, which a saved RAM snapshot would otherwise undo).
+    #[serde(default)]
+    pub cold_boot_next: bool,
+    /// Launch option: start without sound (`-no-audio`).
+    #[serde(default)]
+    pub no_audio: bool,
+}
+
+/// What the settings dialog sends. Hardware changes need the phone stopped.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceUpdate {
+    pub name: String,
+    pub image: String,
+    pub cores: u32,
+    pub ram_mb: u32,
+    pub width: u32,
+    pub height: u32,
+    pub dpi: u32,
+    /// Launch options; they apply on the next start, so they can change while running.
+    #[serde(default)]
+    pub no_audio: bool,
+    #[serde(default)]
+    pub cold_boot_next: bool,
+}
+
+impl InstanceUpdate {
+    pub fn validate(&self) -> Result<()> {
+        NewInstance {
+            name: self.name.clone(),
+            engine: EngineKind::Google,
+            image: self.image.clone(),
+            cores: self.cores,
+            ram_mb: self.ram_mb,
+            width: self.width,
+            height: self.height,
+            dpi: self.dpi,
+        }
+        .validate()
+    }
+
+    /// True when the hardware and Android version are unchanged, so only the
+    /// name or launch options differ (allowed while running).
+    pub fn only_renames(&self, cfg: &InstanceConfig) -> bool {
+        (self.image.as_str(), self.cores, self.ram_mb, self.width, self.height, self.dpi)
+            == (cfg.image.as_str(), cfg.cores, cfg.ram_mb, cfg.width, cfg.height, cfg.dpi)
+    }
+
+    pub fn apply(&self, cfg: &InstanceConfig) -> InstanceConfig {
+        InstanceConfig {
+            name: self.name.trim().to_string(),
+            image: self.image.clone(),
+            cores: self.cores,
+            ram_mb: self.ram_mb,
+            width: self.width,
+            height: self.height,
+            dpi: self.dpi,
+            no_audio: self.no_audio,
+            cold_boot_next: self.cold_boot_next,
+            ..cfg.clone()
+        }
+    }
 }
 
 /// What the create wizard sends.
@@ -186,6 +249,8 @@ mod tests {
             dpi: 420,
             root: false,
             created,
+            cold_boot_next: false,
+            no_audio: false,
         }
     }
 
@@ -244,5 +309,30 @@ mod tests {
         assert!(NewInstance { ram_mb: 512, ..ok.clone() }.validate().is_err());
         assert!(NewInstance { dpi: 1000, ..ok.clone() }.validate().is_err());
         assert!(NewInstance { image: "x".into(), ..ok }.validate().is_err());
+    }
+
+    #[test]
+    fn update_apply_and_rename_detection() {
+        let c = sample("X", 1);
+        let u = InstanceUpdate {
+            name: " New name ".into(),
+            image: c.image.clone(),
+            cores: c.cores,
+            ram_mb: c.ram_mb,
+            width: c.width,
+            height: c.height,
+            dpi: c.dpi,
+            no_audio: true,
+            cold_boot_next: true,
+        };
+        assert!(u.only_renames(&c), "launch options don't count as hardware");
+        assert!(u.apply(&c).no_audio && u.apply(&c).cold_boot_next);
+        assert_eq!(u.apply(&c).name, "New name");
+        let u2 = InstanceUpdate { ram_mb: 8192, ..u };
+        assert!(!u2.only_renames(&c));
+        let n = u2.apply(&c);
+        assert_eq!((n.ram_mb, n.id.as_str(), n.created), (8192, "X", 1));
+        assert!(u2.validate().is_ok());
+        assert!(InstanceUpdate { cores: 99, ..u2 }.validate().is_err());
     }
 }

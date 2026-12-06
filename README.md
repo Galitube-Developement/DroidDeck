@@ -11,24 +11,31 @@ Root access is a per-instance toggle. See [docs/PLAN.md](docs/PLAN.md) for the f
 
 ## Status
 
-**M0: scaffold and prerequisites.** The app checks your PC (virtualization, Windows Hypervisor Platform, RAM, CPU, disk, Windows build), can turn on Windows Hypervisor Platform, and downloads the Android platform-tools and emulator straight from Google, after you accept the SDK license. No Java or `sdkmanager` is needed.
+- **M0 (done):** checks your PC (virtualization, Windows Hypervisor Platform, RAM, CPU, disk, Windows build), can turn on Windows Hypervisor Platform, and downloads the Android platform-tools and emulator straight from Google after you accept the SDK license. No Java or `sdkmanager` is needed.
+- **M1 (done):** create, start, stop and delete several phones at once. Phones keep running when DroidDeck closes and are picked up again when it reopens.
+- **M2 (in progress):** settings editor, clone, APK install (file picker or drag and drop onto the window) and the per-phone root toggle (adb root on Google APIs images, Magisk on Google Play images).
 
 ## Develop
 
-Needs Rust (MSVC toolchain), Node.js and the WebView2 runtime (built into Windows 11).
+Needs Rust with the MSVC toolchain. The UI is native Rust with [Slint](https://slint.dev) (Material 3 style); there is no web view or Node.js.
 
 ```powershell
-npm install
-npm run dev
+cargo run -p droiddeck
 ```
 
-Core logic lives in `core/` (`droiddeck-core`, plain Rust, tested without Windows); `src-tauri/` is a thin layer of Tauri commands; `ui/` is plain HTML/JS.
+Core logic lives in `core/` (`droiddeck-core`, plain Rust, tested without Windows). `app/` is the Slint app: `app/ui/app.slint` holds the screens and `app/src/main.rs` connects them to the core.
 
 ```powershell
 cargo test -p droiddeck-core
 ```
 
-Data goes to `%LOCALAPPDATA%\DroidDeck` (`sdk\`, `instances\`, `downloads\`).
+To review the UI without clicking through it, a debug build can walk through the main screens and dialogs, save each as a BMP and quit:
+
+```powershell
+$env:DROIDDECK_SHOTS = "$env:TEMP\droiddeck-shots"; cargo run -p droiddeck
+```
+
+Data goes to `%LOCALAPPDATA%\DroidDeck` (`sdk\`, `avd\`, `instances\`, `downloads\`). DroidDeck uses its own SDK and AVD folders, so an Android Studio setup is left alone.
 
 ## License
 

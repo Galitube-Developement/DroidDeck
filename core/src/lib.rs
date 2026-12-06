@@ -11,6 +11,7 @@ pub mod instances;
 pub mod manager;
 pub mod paths;
 pub mod prereq;
+pub mod root;
 pub mod sdk;
 
 pub use error::{Error, Result};
