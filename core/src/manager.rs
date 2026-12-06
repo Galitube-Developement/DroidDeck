@@ -553,7 +553,7 @@ impl Manager {
 }
 
 /// After a rooted boot: Google APIs phones get `adb root`; Magisk phones get
-/// the Magisk app (it handles superuser requests).
+/// the Magisk app (since v31 root is granted per app in its Superuser tab).
 fn after_rooted_boot(adb: &Path, serial: &str, method: RootMethod, magisk_apk: &Path) {
     match method {
         RootMethod::AdbRoot => {

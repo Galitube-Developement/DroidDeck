@@ -8,7 +8,7 @@ use droiddeck_core::instances::{InstanceConfig, InstanceUpdate, NewInstance};
 use droiddeck_core::manager::{InstanceView, State};
 use droiddeck_core::root::{self, RootMethod};
 use droiddeck_core::{prereq, sdk, Manager, Paths};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -449,7 +449,7 @@ impl Ctx {
             })
             .collect();
         self.ui(move |w| {
-            w.set_phones(model(items));
+            sync_phones(w, items);
             w.set_phones_summary(summary.into());
         });
     }
@@ -559,8 +559,8 @@ impl Ctx {
     fn root_note(&self, cfg: &InstanceConfig, ready: bool) -> String {
         match root::method_for_image(&cfg.image) {
             RootMethod::AdbRoot => "Google APIs image: uses adb root. Switches right away while the phone runs.".into(),
-            RootMethod::Magisk if ready => "Google Play image: uses Magisk. Applies when the phone restarts.".into(),
-            RootMethod::Magisk => "Google Play image: turning this on downloads Magisk from GitHub, boots the phone once to patch it, then restarts it rooted (about 2 minutes). Approve superuser requests in the Magisk app.".into(),
+            RootMethod::Magisk if ready => "Google Play image: uses Magisk. Applies when the phone restarts. Give apps (or Shell, for adb) root in the Magisk app's Superuser tab.".into(),
+            RootMethod::Magisk => "Google Play image: turning this on downloads Magisk from GitHub, boots the phone once to patch it, then restarts it rooted (about 2 minutes). Magisk 31 has no pop-up: give apps (or Shell, for adb) root in the Magisk app's Superuser tab.".into(),
         }
     }
 
@@ -647,7 +647,7 @@ impl Ctx {
                 c.manager
                     .prepare_magisk_root(id, &apk, |step| me.set_busy(&idc, Some(step)))
                     .map_err(|e| format!("Root setup failed: {e}"))?;
-                return Ok(format!("{} is rooted. Approve superuser requests in the Magisk app.", cfg.name));
+                return Ok(format!("{} is rooted. In the Magisk app, give apps root in the Superuser tab. If it asks for additional setup, tap Cancel.", cfg.name));
             }
             let new = c.manager.set_root(id, want_root).map_err(|e| e.to_string())?;
             let running = c.view(id).is_some_and(|v| v.state != State::Stopped);
@@ -731,6 +731,28 @@ impl Ctx {
                     w.set_dialog("targets".into());
                 });
             }
+        }
+    }
+}
+
+/// Update the phone cards in place. Replacing the whole model every poll
+/// would rebuild every card, dropping hover, tooltips and clicks that land
+/// mid-refresh.
+fn sync_phones(w: &AppWindow, items: Vec<PhoneItem>) {
+    let current = w.get_phones();
+    let Some(vm) = current.as_any().downcast_ref::<VecModel<PhoneItem>>() else {
+        w.set_phones(model(items));
+        return;
+    };
+    let same_ids = vm.row_count() == items.len()
+        && items.iter().enumerate().all(|(i, it)| vm.row_data(i).is_some_and(|r| r.id == it.id));
+    if !same_ids {
+        vm.set_vec(items);
+        return;
+    }
+    for (i, it) in items.into_iter().enumerate() {
+        if vm.row_data(i).as_ref() != Some(&it) {
+            vm.set_row_data(i, it);
         }
     }
 }
